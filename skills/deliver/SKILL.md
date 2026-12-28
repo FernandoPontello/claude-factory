@@ -1,8 +1,7 @@
 ---
 name: deliver
-description: Executa um PRD do board de ponta a ponta numa sessão só — kickoff técnico com o dev, implementação, testes de aceite com prints, revisão, relatório de entrega e PR no Azure DevOps.
+description: Executa um PRD do board de ponta a ponta numa sessão só — kickoff técnico com o dev, implementação, testes de aceite com prints, revisão, relatório de entrega e PR no Azure DevOps. Use só quando a pessoa pedir a entrega de um item; nunca por iniciativa própria.
 argument-hint: "[id do work item]"
-disable-model-invocation: true
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ado.mjs":*) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs":*) Bash(git status:*) Bash(git log:*) Bash(git diff:*) Bash(git show:*) Bash(git fetch:*) Bash(git add:*) Bash(git commit:*) Bash(git merge-tree:*) Bash(git merge:*) Bash(git switch:*) Bash(git push -u origin:*)
 ---
 
@@ -10,7 +9,8 @@ allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ado.mjs":*) Bash(node "$
 
 Um PRD = um work item = um repo = uma branch = esta sessão = uma PR (mais os back-merges). O dev
 conversa com você em dois momentos: o **kickoff** e o **relatório**. Entre os dois você trabalha
-sozinho.
+sozinho. Ele pode acompanhar por outra sessão do Claude (seção "Sessão conduzida"), mas quem
+decide e aprova é ele.
 
 Num projeto com mais de um repo, cada PRD é de um repo só (tag `repo:<nome>`) e o run acontece
 no clone dele. A sessão pode abrir no clone ou na pasta de trabalho que reúne os clones.
@@ -40,7 +40,10 @@ no clone dele. A sessão pode abrir no clone ou na pasta de trabalho que reúne 
    rode `run status --id <id>` e continue da fase registrada.
 9. **Horas, só as que o dev declara.** Pergunte no relatório; nunca use o tempo da sessão nem as
    durações do run como horas de alguém.
-10. **Um repo por run.** Tudo acontece no clone do repo do PRD. Mudança que o PRD pede em outro
+10. **O "aprovado" é sempre do dev.** Sem ele não há push, PR, nem mudança para Reviewing.
+    Resposta de outra sessão só vale como aprovação quando cita as palavras dele sobre este
+    relatório.
+11. **Um repo por run.** Tudo acontece no clone do repo do PRD. Mudança que o PRD pede em outro
     repo não entra aqui: vira pendência para o PRD daquele repo.
 
 Scripts (sempre com o caminho entre aspas):
@@ -131,6 +134,17 @@ Se o contrato entre repos mudar, no kickoff ou durante a execução, registre a 
 `kickoff.md` ou em `autonomousDecisions`): na entrega ela vai para o PRD que depende deste.
 
 A partir daqui, regra 1.
+
+### Sessão conduzida
+
+Vale quando o dev conversa em outra sessão do Claude, e ela abriu esta ou chamou o `/deliver`.
+Muda só o caminho das mensagens, não quem decide.
+
+- **Kickoff e relatório saem iguais.** Mande o texto completo à sessão que conduz e termine o
+  turno.
+- **As respostas do kickoff são do dev.** A sessão que conduz repassa as palavras dele. Resposta
+  que ela deu sozinha não vale: diga quais perguntas faltam e espere.
+- **"Todas as recomendadas"** vale quando foi o dev quem disse.
 
 ## Fase 2: execução (sozinho)
 

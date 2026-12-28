@@ -117,6 +117,9 @@ Draft, Ready for Dev, In Progress, In Review, Integrated, In QA e Done
   nunca do texto do modelo.
 - **O agente não para no meio.** Ele pergunta tudo no kickoff e registra no relatório o que
   decidiu sozinho.
+- **O Claude pode conduzir, quem aprova é a pessoa.** O `/deliver` e o `/prd` podem ser chamados
+  pelo Claude quando alguém pede. As respostas do kickoff, o relatório, a PR e o "pode gravar" do
+  PRD continuam com a pessoa. O `/setup` e o `/release` só rodam digitados.
 - **As regras ficam no servidor.** Branch policies valem para todos. A factory não instala hooks
   globais, então sessões comuns no mesmo projeto continuam livres.
 
