@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { FactoryError, isEntryPoint, parseArgs, required, run, toId } from './lib/cli.mjs';
 import { git, resolveConfig } from './lib/config.mjs';
 import { appendCheck, appendMark, readChecks, readMarks, readState, runDir, writeState } from './lib/runs.mjs';
-import { buildReport, FINAL_GATES, parseJUnit, parsePlaywrightAcs, parsePlaywrightJson } from './lib/report.mjs';
+import { buildReport, FINAL_GATES, parseTestReport, parsePlaywrightAcs, parseTestReportAcs, parsePlaywrightJson } from './lib/report.mjs';
 
 const GATES = ['install', 'build', 'test', 'e2e', 'lint'];
 const PHASES = ['preparacao', 'kickoff', 'execucao', 'relatorio', 'entrega', 'entregue', 'estacionado'];
@@ -190,13 +190,18 @@ function consecutiveFailures(checks, gate, cycle) {
   return n;
 }
 
-/** Resultado por AC (títulos "AC-n") do relatório JSON do Playwright desta execução. */
-function readAcResults(cfg, sinceMs) {
-  if (!cfg.run?.e2eReport) return undefined;
+/**
+ * Resultado por AC desta execução: no e2e, pelo relatório do Playwright (títulos "AC-n"); na suíte,
+ * pelo JUnit ou TRX (títulos "<id> AC-n", porque a suíte guarda os testes de todos os PRDs).
+ */
+function readAcResults(cfg, gate, id, sinceMs) {
+  const relative = gate === 'e2e' ? cfg.run?.e2eReport : gate === 'test' ? cfg.run?.testReport : null;
+  if (!relative) return undefined;
   try {
-    const file = resolve(cfg.root, cfg.run.e2eReport);
+    const file = resolve(cfg.root, relative);
     if (!existsSync(file) || statSync(file).mtimeMs + 1000 < sinceMs) return undefined;
-    return parsePlaywrightAcs(readFileSync(file, 'utf8'));
+    const text = readFileSync(file, 'utf8');
+    return gate === 'e2e' ? parsePlaywrightAcs(text) : parseTestReportAcs(text, id);
   } catch {
     return undefined;
   }
@@ -204,7 +209,7 @@ function readAcResults(cfg, sinceMs) {
 
 /** Contagem de testes do relatório gerado NESTA execução (arquivo velho não conta). */
 function readCounts(cfg, gate, sinceMs) {
-  const spec = gate === 'test' ? [cfg.run?.testReport, parseJUnit] : gate === 'e2e' ? [cfg.run?.e2eReport, parsePlaywrightJson] : [null];
+  const spec = gate === 'test' ? [cfg.run?.testReport, parseTestReport] : gate === 'e2e' ? [cfg.run?.e2eReport, parsePlaywrightJson] : [null];
   const [relative, parse] = spec;
   if (!relative) return null;
   try {
@@ -282,7 +287,7 @@ async function cmdCheck(cfg, args) {
   const check = appendCheck(cfg, id, {
     sha: head.sha,
     dirty: head.dirty,
-    acResults: gate === 'e2e' ? readAcResults(cfg, Date.parse(result.startedAt)) : undefined,
+    acResults: readAcResults(cfg, gate, id, Date.parse(result.startedAt)),
     // Contra qual versão de cada repo vizinho o aceite rodou: vai para o relatório.
     services: gate === 'e2e' ? liveServices(state).map(({ repo, ref, sha }) => ({ repo, ref, sha })) : undefined,
     gate,

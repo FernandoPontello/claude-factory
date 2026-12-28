@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { makeRepo } from './helpers.mjs';
 import { FactoryError } from '../lib/cli.mjs';
 import { dispatch, slugify, trackFor } from '../run.mjs';
-import { parseJUnit, parsePlaywrightAcs, parsePlaywrightJson, phaseDurations, verdictOf, gateStatus } from '../lib/report.mjs';
+import { parseJUnit, parsePlaywrightAcs, parsePlaywrightJson, parseTestReport, parseTestReportAcs, phaseDurations, verdictOf, gateStatus } from '../lib/report.mjs';
 import { recipeForPlatform } from '../lib/config.mjs';
 
 test('recipeForPlatform aplica o override do sistema', () => {
@@ -160,12 +160,65 @@ test('verdictOf só aprova com todas as verificações registradas e verdes', ()
   const checks = [
     { gate: 'build', cycle: 1, ok: true, durationMs: 10 },
     { gate: 'test', cycle: 1, ok: false, durationMs: 10 },
-    { gate: 'test', cycle: 1, ok: true, durationMs: 10 },
+    { gate: 'test', cycle: 1, ok: true, durationMs: 10, acResults: { 'AC-1': true } },
   ];
   assert.equal(verdictOf({ content, gates: gateStatus(checks, 1, ['build', 'test']) }).ok, true);
   assert.equal(verdictOf({ content, gates: gateStatus(checks, 1, ['build', 'test', 'e2e']) }).ok, false);
   const open = { partA: content.partA, partB: { findings: [{ severity: 'alta', open: true, finding: 'x' }] } };
   assert.equal(verdictOf({ content: open, gates: gateStatus(checks, 1, ['build']) }).ok, false);
+});
+
+test('verdictOf não aceita AC atendido só na palavra: a API confere pelo relatório da suíte', () => {
+  const content = { partA: { acs: [{ id: 'AC-1', status: 'atendido', test: 'x' }, { id: 'AC-2', status: 'atendido' }] }, partB: {} };
+  const verdict = (acResults, extra = []) => verdictOf({ content, gates: gateStatus([{ gate: 'test', cycle: 1, ok: true, acResults }, ...extra], 1, ['test', ...extra.map((c) => c.gate)]) });
+  assert.match(verdict(undefined).warnings.join(), /sem conferência da máquina/);
+  assert.deepEqual(verdict({ 'AC-1': true, 'AC-2': true }), { ok: true, warnings: [] });
+  assert.match(verdict({ 'AC-1': true }).warnings.join(), /AC-2 marcado como atendido, mas sem teste/, 'mesmo sem o campo test');
+  assert.match(verdict({ 'AC-1': false, 'AC-2': true }).warnings.join(), /AC-1 marcado como atendido, mas o teste de aceite não passou/);
+  // Front: vale o que a suíte e o Playwright viram, e uma falha em qualquer um derruba o AC.
+  const e2e = (acResults) => [{ gate: 'e2e', cycle: 1, ok: true, acResults }];
+  assert.equal(verdict({ 'AC-1': true }, e2e({ 'AC-2': true })).ok, true);
+  assert.equal(verdict({ 'AC-1': false }, e2e({ 'AC-1': true, 'AC-2': true })).ok, false);
+});
+
+test('check da suíte liga cada AC ao teste com o ID do item no título', async () => {
+  const xml = '<testsuite tests="2" failures="0"><testcase name="50 AC-1 — cancela"/><testcase name="51 AC-2 — de outro PRD"/></testsuite>';
+  const api = makeRepo({ project: { run: { install: 'x', test: `${node} gera.cjs`, testReport: 'junit.xml' } } });
+  const here = process.cwd();
+  try {
+    writeFileSync(join(api.dir, 'gera.cjs'), `require('fs').writeFileSync('junit.xml', ${JSON.stringify(xml)})`);
+    process.chdir(api.dir);
+    await dispatch(['init', '--id', '50', '--kind', 'feature', '--title', 'Cancelar']);
+    const { check } = await dispatch(['check', '--id', '50', '--gate', 'test']);
+    assert.equal(check.ok, true);
+    assert.deepEqual(check.acResults, { 'AC-1': true });
+  } finally {
+    process.chdir(here);
+    api.cleanup();
+  }
+});
+
+test('parseTestReportAcs lê TRX e JUnit, só do item, e pulado não passa', () => {
+  const trx = `<?xml version="1.0"?><TestRun><Results>
+    <UnitTestResult testId="1" testName="3488 AC-1 — abre &quot;Solda&quot; > ok" outcome="Passed" />
+    <UnitTestResult testId="2" testName="3488 AC-2 — lista(planta: &quot;Betim&quot;)" outcome="Passed"><Output /></UnitTestResult>
+    <UnitTestResult testId="3" outcome="Failed" testName="3488 AC-2 — lista(planta: &quot;Campinas&quot;)"><Output /></UnitTestResult>
+    <UnitTestResult testId="4" testName="3488 AC-3 — PDF" outcome="NotExecuted" />
+    <UnitTestResult testId="5" testName="3501 AC-1 — de outro PRD" outcome="Failed" />
+    <UnitTestResult testId="6" testName="13488 AC-4 — id parecido" outcome="Passed" />
+  </Results><ResultSummary outcome="Failed"><Counters total="6" executed="5" passed="3" failed="2" error="0" timeout="0" aborted="0" notExecuted="0" /></ResultSummary></TestRun>`;
+  assert.deepEqual(parseTestReportAcs(trx, 3488), { 'AC-1': true, 'AC-2': false, 'AC-3': false });
+  assert.deepEqual(parseTestReport(trx), { total: 6, failed: 2, skipped: 1, passed: 3 });
+
+  const junit = `<testsuites><testsuite tests="4" failures="1" skipped="1">
+    <testcase classname="Api" name="77 AC-1 — a > b" time="0.1"/>
+    <testcase classname="Api" name="77 AC-2 — recusa"><failure message="x">erro</failure></testcase>
+    <testcase classname="77 AC-3 — grupo" name="caso"></testcase>
+    <testcase classname="Api" name="#77 AC-4 — depois"><skipped/></testcase>
+  </testsuite></testsuites>`;
+  assert.deepEqual(parseTestReportAcs(junit, 77), { 'AC-1': true, 'AC-2': false, 'AC-3': true, 'AC-4': false });
+  assert.deepEqual(parseTestReport(junit), { total: 4, failed: 1, skipped: 1, passed: 2 });
+  assert.deepEqual(parseTestReportAcs('<testsuite tests="1"/>', 77), {});
 });
 
 test('phaseDurations usa só os carimbos', () => {

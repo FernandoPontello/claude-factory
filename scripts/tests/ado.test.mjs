@@ -77,6 +77,26 @@ test('wi claim recusa item de outra pessoa ou fora de Ready', async () => {
   await expectError(dispatch(['wi', 'claim', '--id', '15']), 'conflict');
 });
 
+test('wi claim aceita o item Ready que está no nome do PO que o criou, e só esse', async () => {
+  const po = { uniqueName: 'paula@contoso.com' };
+  const bruno = { uniqueName: 'bruno@contoso.com' };
+  mock = mockFetch([
+    connection,
+    ['GET', /\/_apis\/wit\/workitems\/18$/, () => ({ body: workItem(18, { 'System.CreatedBy': po, 'System.AssignedTo': { uniqueName: 'PAULA@contoso.com' } }) })],
+    ['PATCH', /\/_apis\/wit\/workitems\/18$/, () => ({ body: workItem(18, { 'System.State': 'Executing', 'System.AssignedTo': { uniqueName: 'ana@contoso.com' } }) })],
+    ['GET', /\/_apis\/wit\/workitems\/19$/, () => ({ body: workItem(19, { 'System.CreatedBy': po, 'System.AssignedTo': bruno }) })],
+    ['GET', /\/_apis\/wit\/workitems\/20$/, () => ({ body: workItem(20, { 'System.State': 'Executing', 'System.CreatedBy': po, 'System.AssignedTo': po }) })],
+  ]);
+  const result = await dispatch(['wi', 'claim', '--id', '18']);
+  assert.equal(result.claimed, true);
+  assert.equal(result.previousAssignee, 'PAULA@contoso.com', 'o dev fica sabendo de quem era');
+  assert.equal(mock.calls.find((c) => c.method === 'PATCH').body[2].value, 'ana@contoso.com');
+  // Atribuído a outro dev é reserva; em Executing, nem o criador perde o item.
+  await expectError(dispatch(['wi', 'claim', '--id', '19']), 'conflict');
+  await expectError(dispatch(['wi', 'claim', '--id', '20']), 'conflict');
+  assert.equal(mock.calls.filter((c) => c.method === 'PATCH').length, 1);
+});
+
 test('wi claim traduz a corrida perdida (412) em conflito', async () => {
   mock = mockFetch([
     connection,

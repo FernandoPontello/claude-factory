@@ -64,10 +64,21 @@ export function gateStatus(checks, cycle, gates) {
   });
 }
 
+/** Junta o resultado por AC das verificações: um AC só passa se passou em todas que o testaram. */
+function mergeAcResults(sources) {
+  const found = sources.filter(Boolean);
+  if (!found.length) return null;
+  const merged = {};
+  for (const results of found) {
+    for (const [ac, ok] of Object.entries(results)) merged[ac] = (merged[ac] ?? true) && Boolean(ok);
+  }
+  return merged;
+}
+
 /**
  * O veredito ✅ exige: cada verificação final registrada, verde, rodada no commit atual com a
- * árvore limpa; todo AC atendido (e, quando há relatório do Playwright, com o teste "AC-n"
- * passando); nenhum achado alto aberto.
+ * árvore limpa; todo AC atendido e com o teste dele passando num relatório de teste (Playwright,
+ * JUnit ou TRX); nenhum achado alto aberto.
  */
 export function verdictOf({ content, gates, head = null }) {
   const warnings = [];
@@ -79,13 +90,14 @@ export function verdictOf({ content, gates, head = null }) {
       warnings.push(`verificação final de ${g.gate} não rodou no commit atual com a árvore limpa`);
     }
   }
-  const acResults = gates.find((g) => g.gate === 'e2e')?.acResults ?? null;
+  const acResults = mergeAcResults(gates.map((g) => g.acResults));
   const acs = list(content?.partA?.acs);
   if (!acs.length) warnings.push('nenhum critério de aceite no relatório');
+  else if (!acResults && gates.length) warnings.push('critérios de aceite sem conferência da máquina: nenhuma verificação final gerou relatório de teste (e2eReport ou testReport)');
   for (const ac of acs) {
     if (ac.status !== 'atendido') warnings.push(`${ac.id} não atendido (${ac.status ?? 'sem status'})`);
-    else if (acResults && acResults[ac.id] === false) warnings.push(`${ac.id} marcado como atendido, mas o teste de aceite falhou`);
-    else if (acResults && acResults[ac.id] === undefined && ac.test) warnings.push(`${ac.id} sem teste de aceite com "${ac.id}" no título`);
+    else if (acResults && acResults[ac.id] === false) warnings.push(`${ac.id} marcado como atendido, mas o teste de aceite não passou`);
+    else if (acResults && acResults[ac.id] === undefined) warnings.push(`${ac.id} marcado como atendido, mas sem teste de aceite com "${ac.id}" no título`);
   }
   for (const f of list(content?.partB?.findings)) {
     if (f.severity === 'alta' && f.open) warnings.push(`achado alto aberto: ${f.finding}`);
@@ -282,6 +294,49 @@ export function parseJUnit(xml) {
     skipped += attr(s, 'skipped');
   }
   return { total, failed, skipped, passed: total - failed - skipped };
+}
+
+/** Conta testes no relatório da suíte: TRX (o formato do dotnet test) ou JUnit XML. */
+export function parseTestReport(xml) {
+  const counters = String(xml).match(/<Counters\b([^>]*)>/)?.[1];
+  if (!counters) return parseJUnit(xml);
+  const attr = (name) => Number((counters.match(new RegExp(`\\b${name}="(\\d+)"`)) ?? [])[1] ?? 0);
+  const total = attr('total');
+  const passed = attr('passed');
+  const failed = attr('failed') + attr('error') + attr('timeout') + attr('aborted');
+  return { total, failed, skipped: Math.max(0, total - passed - failed), passed };
+}
+
+// Atributos de uma tag XML: o valor entre aspas pode ter ">", então a tag não acaba no primeiro.
+const XML_ATTRS = `((?:[^>"'/]|"[^"]*"|'[^']*'|/(?!>))*)`;
+const xmlAttr = (attrs, name) => {
+  const m = attrs.match(new RegExp(`(?:^|\\s)${name}=(?:"([^"]*)"|'([^']*)')`));
+  return m ? m[1] ?? m[2] : '';
+};
+
+/** Cada teste do relatório da suíte (TRX ou JUnit), com o nome e se passou. Pulado não passou. */
+function testCases(xml) {
+  const text = String(xml);
+  if (/<TestRun\b/.test(text)) {
+    return [...text.matchAll(new RegExp(`<UnitTestResult\\b${XML_ATTRS}`, 'g'))]
+      .map((m) => ({ name: xmlAttr(m[1], 'testName'), ok: xmlAttr(m[1], 'outcome') === 'Passed' }));
+  }
+  return [...text.matchAll(new RegExp(`<testcase\\b${XML_ATTRS}(?:/>|>([\\s\\S]*?)</testcase>)`, 'g'))]
+    .map((m) => ({ name: `${xmlAttr(m[1], 'classname')} ${xmlAttr(m[1], 'name')}`, ok: !/<(failure|error|skipped)\b/.test(m[2] ?? '') }));
+}
+
+/**
+ * Resultado por critério de aceite no relatório da suíte. A suíte roda os testes de todos os PRDs,
+ * e todo PRD tem um AC-1; por isso só conta o teste cujo título traz o ID do item junto do AC:
+ * "3488 AC-1 — ...". Um AC passa só se todos os seus testes passaram.
+ */
+export function parseTestReportAcs(xml, itemId) {
+  const re = new RegExp(`(?<!\\d)${Number(itemId)}[^A-Za-z0-9]{1,3}(AC-\\d+)`, 'g');
+  const results = {};
+  for (const { name, ok } of testCases(xml)) {
+    for (const [, ac] of name.matchAll(re)) results[ac] = (results[ac] ?? true) && ok;
+  }
+  return results;
 }
 
 /**

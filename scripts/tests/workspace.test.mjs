@@ -185,7 +185,14 @@ test('repos --fetch diz se o clone lê direto, --update avança o clone parado, 
 });
 
 const ITERATION =/\/Loja\/Loja Team\/_apis\/work\/teamsettings\/iterations$/;
-const sprint28 = { value: [{ name: 'Sprint 28', path: 'Loja\\Sprint 28', attributes: { startDate: '2026-10-19', finishDate: '2026-11-06' } }] };
+// Datas a partir de hoje: a sprint encerrada não conta como atual, então data fixa venceria o teste.
+const day = (offset) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T00:00:00Z`;
+};
+const sprint = (start, finish) => ({ value: [{ name: 'Sprint 28', path: 'Loja\\Sprint 28', attributes: { startDate: day(start), finishDate: day(finish) } }] });
+const sprint28 = sprint(-9, 9);
 
 test('sprint current e wi sprint põem o item na sprint atual uma vez só', async () => {
   process.chdir(ws.paths['loja-api']);
@@ -217,6 +224,36 @@ test('wi sprint não mexe no item quando o time não tem sprint atual', async ()
   const result = await dispatch(['wi', 'sprint', '--id', '50']);
   assert.equal(result.changed, false);
   assert.match(result.note, /sprint atual/);
+});
+
+test('sprint que já terminou não recebe item nem task, mesmo que o Azure DevOps a chame de atual', async () => {
+  process.chdir(ws.paths['loja-api']);
+  let current = sprint(-20, -1);
+  mock = mockFetch([
+    ['GET', ITERATION, () => ({ body: current })],
+    ['GET', /\/_apis\/wit\/workitems\/50$/, () => ({ body: workItem(50, { 'System.IterationPath': 'Loja' }) })],
+    ['PATCH', /\/_apis\/wit\/workitems\/50$/, () => ({ body: workItem(50, { 'System.IterationPath': 'Loja\\Sprint 28' }) })],
+    ['POST', /\/_apis\/wit\/wiql$/, () => ({ body: { workItems: [] } })],
+    ['POST', /\/_apis\/wit\/workitems\/\$Task$/, () => ({ body: workItem(51, { 'System.WorkItemType': 'Task', 'System.State': 'New' }) })],
+  ]);
+  const now = await dispatch(['sprint', 'current']);
+  assert.equal(now.sprint, null);
+  assert.equal(now.ended.name, 'Sprint 28');
+  assert.match(now.note, /terminou em .*Cadastre a próxima/);
+
+  const item = await dispatch(['wi', 'sprint', '--id', '50']);
+  assert.equal(item.changed, false);
+  assert.equal(item.ended.name, 'Sprint 28');
+  assert.equal(mock.calls.filter((c) => c.method === 'PATCH').length, 0);
+
+  const task = await dispatch(['wi', 'task', '--id', '50', '--key', 'dev-50', '--title', 'Desenvolvimento (dev)']);
+  const post = mock.calls.find((c) => c.method === 'POST' && /\$Task$/.test(c.path));
+  assert.equal(post.body.find((o) => o.path === '/fields/System.IterationPath').value, 'Loja', 'fica na iteração do PRD');
+  assert.match(task.note, /terminou em/);
+
+  // No último dia a sprint ainda vale.
+  current = sprint(-20, 0);
+  assert.equal((await dispatch(['wi', 'sprint', '--id', '50'])).changed, true);
 });
 
 test('wi task cria a task de horas na sprint, filha do PRD, e a mesma chave atualiza', async () => {

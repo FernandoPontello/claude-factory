@@ -77,7 +77,9 @@ Project settings → Teams → (time) → ou Boards → Board → configuraçõe
   com os mesmos estados das histórias. O `/setup` faz isso com `ado setup apply --only team`.
 - **Sprints:** o time precisa ter as iterações configuradas (Project settings → Team
   configuration → Iterations). O `/deliver` põe o PRD na sprint atual ao reservar, e as tasks de
-  horas nascem nela. Sem sprint atual, o item fica onde está.
+  horas nascem nela. Sem sprint atual, o item fica onde está. Cadastre a próxima
+  sprint antes de a atual acabar: o Azure DevOps continua chamando de atual a última que terminou, e
+  a factory não põe nada numa sprint encerrada.
 - **Regras de automação:** em **Boards → Backlogs**, escolha o nível **Stories**, engrenagem
   **Configure team settings**, aba **Rules**, e deixe as três regras desmarcadas:
   - *Update parent status to Active when a child status is active*;

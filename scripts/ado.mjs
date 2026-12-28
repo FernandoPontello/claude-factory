@@ -268,6 +268,11 @@ async function doctor(args) {
     const missingRecipe = needed.filter((k) => !recipe[k]);
     add('recipe', missingRecipe.length === 0, missingRecipe.length ? `faltam em .factory/project.json: ${missingRecipe.join(', ')}` : 'receita de execução completa', 'Rode /setup para descobrir e provar a receita de execução.');
 
+    // Sem relatório de teste, o relatório de entrega não tem como conferir cada AC. Só avisa: o run
+    // funciona, mas sai com ressalva.
+    const acceptance = [recipe.e2e && recipe.e2eReport ? 'e2eReport' : null, recipe.testReport ? 'testReport' : null].filter(Boolean);
+    add('acceptance', acceptance.length > 0, acceptance.length ? `critérios de aceite conferidos por: ${acceptance.join(', ')}` : 'a receita não gera relatório de teste: os critérios de aceite sairiam sem conferência', 'Grave em .factory/project.json o "testReport" (JUnit XML ou TRX do comando test) ou, em repo com tela, o "e2eReport".');
+
     // O aceite do front sobe a API do clone vizinho: sem o clone, o e2e não roda.
     const services = Array.isArray(recipe.services) ? recipe.services : [];
     if (services.length) {
@@ -459,7 +464,11 @@ async function wiClaim(cfg, args) {
   if (item.state !== cfg.states.ready) {
     throw new FactoryError('conflict', `O item #${id} está em "${item.state}", não em "${cfg.states.ready}".`, 'Escolha um item em Ready, ou peça ao PO para mover este.', { item });
   }
-  if (item.assignedTo && !sameUser(item.assignedTo, user.email)) {
+  // Em Ready, o item no nome de quem o criou ainda é do PO: o board atribui o PRD ao autor, e isso
+  // não é reserva. Atribuído a qualquer outra pessoa, alguém já combinou de fazer.
+  const createdBy = raw.fields?.['System.CreatedBy']?.uniqueName ?? raw.fields?.['System.CreatedBy'] ?? null;
+  const other = item.assignedTo && !sameUser(item.assignedTo, user.email) ? item.assignedTo : null;
+  if (other && !(createdBy && sameUser(other, createdBy))) {
     throw new FactoryError('conflict', `O item #${id} já está atribuído a ${item.assignedTo}.`, 'Escolha outro item, ou combine com quem está com ele.', { item });
   }
   const updated = await api.updateWorkItem(cfg, id, [
@@ -468,7 +477,7 @@ async function wiClaim(cfg, args) {
     { op: 'add', path: '/fields/System.AssignedTo', value: user.email },
   ]);
   appendMark(cfg, id, 'claimed');
-  return { claimed: true, resumed: false, item: summarize(cfg, updated) };
+  return { claimed: true, resumed: false, ...(other ? { previousAssignee: other } : {}), item: summarize(cfg, updated) };
 }
 
 async function wiRelease(cfg, args) {
@@ -605,17 +614,42 @@ async function reposList(cfg, args = {}) {
 
 // ---------- sprints e tasks ----------
 
-async function sprintCurrent(cfg) {
+/** Hoje em AAAA-MM-DD, no fuso da máquina: a sprint vale até o fim do último dia dela. */
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * A sprint em andamento. O Azure DevOps continua devolvendo a última sprint como "current" depois
+ * que ela acaba, até alguém cadastrar a próxima; essa volta em `ended`, e nada entra nela.
+ */
+async function activeSprint(cfg) {
   const it = await api.currentIteration(cfg);
-  if (!it) return { sprint: null, note: `O time "${cfg.team}" não tem sprint atual.` };
+  if (!it) return { sprint: null, ended: null, note: `O time "${cfg.team}" não tem sprint atual.` };
+  const finish = it.attributes?.finishDate ? String(it.attributes.finishDate).slice(0, 10) : null;
+  if (finish && finish < today()) {
+    return {
+      sprint: null,
+      ended: { name: it.name, finish },
+      note: `O time "${cfg.team}" não tem sprint atual: a última, "${it.name}", terminou em ${finish}. Cadastre a próxima em Project settings > Team configuration > Iterations.`,
+    };
+  }
+  return { sprint: it, ended: null, note: null };
+}
+
+async function sprintCurrent(cfg) {
+  const { sprint: it, ended, note } = await activeSprint(cfg);
+  if (!it) return { sprint: null, ...(ended ? { ended } : {}), note };
   return { sprint: { name: it.name, path: it.path, start: it.attributes?.startDate ?? null, finish: it.attributes?.finishDate ?? null } };
 }
 
-async function currentSprintPath(cfg) {
+/** A sprint em que o item ou a task entra. Time que não existe conta como "sem sprint". */
+async function sprintToJoin(cfg) {
   try {
-    return (await api.currentIteration(cfg))?.path ?? null;
+    return await activeSprint(cfg);
   } catch (err) {
-    if (err instanceof FactoryError && err.code === 'not_found') return null;
+    if (err instanceof FactoryError && err.code === 'not_found') return { sprint: null, ended: null, note: `O time "${cfg.team}" não tem sprint atual.` };
     throw err;
   }
 }
@@ -623,8 +657,9 @@ async function currentSprintPath(cfg) {
 /** Põe o item na sprint atual do time, se ele ainda não está nela. */
 async function wiSprint(cfg, args) {
   const id = toId(required(args, 'id'));
-  const path = await currentSprintPath(cfg);
-  if (!path) return { changed: false, note: `O time "${cfg.team}" não tem sprint atual; o item fica onde está.` };
+  const { sprint, ended, note } = await sprintToJoin(cfg);
+  if (!sprint) return { changed: false, ...(ended ? { ended } : {}), note: `${note} O item fica onde está.` };
+  const path = sprint.path;
   const item = summarize(cfg, await api.getWorkItem(cfg, id));
   if (item.iteration === path) return { changed: false, sprint: path };
   await api.updateWorkItem(cfg, id, [{ op: 'add', path: '/fields/System.IterationPath', value: path }]);
@@ -673,7 +708,8 @@ async function wiTask(cfg, args) {
   // A task do dev usa o tipo do repo (Backend, Frontend...); a do PO, o tipo genérico.
   const type = args.type && args.type !== true ? typeName(cfg, args.type) : args.role === 'po' ? cfg.types.task : cfg.taskType ?? cfg.types.task;
   const parent = await api.getWorkItem(cfg, parentId);
-  const iteration = (await currentSprintPath(cfg)) ?? parent.fields?.['System.IterationPath'];
+  const { sprint, note } = await sprintToJoin(cfg);
+  const iteration = sprint?.path ?? parent.fields?.['System.IterationPath'];
   const ops = [
     { op: 'add', path: '/fields/System.Title', value: title },
     { op: 'add', path: '/fields/System.Tags', value: `factory-key:${key}` },
@@ -686,7 +722,7 @@ async function wiTask(cfg, args) {
   if (state && state !== task.fields?.['System.State']) {
     task = await api.updateWorkItem(cfg, task.id, [{ op: 'add', path: '/fields/System.State', value: state }]);
   }
-  return { created: true, task: summarize(cfg, task) };
+  return { created: true, ...(note ? { note: `${note} A task ficou na iteração do PRD.` } : {}), task: summarize(cfg, task) };
 }
 
 // ---------- pull requests ----------

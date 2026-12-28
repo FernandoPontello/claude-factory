@@ -76,8 +76,9 @@ O veredito ✅ exige:
 
 - o último registro de cada verificação final do ciclo passou, no commit atual e com a árvore
   limpa;
-- todos os ACs estão `atendido`, e, quando há relatório do Playwright, o teste com o ID do AC no
-  título passou;
+- todos os ACs estão `atendido`, e o teste de cada um passou num relatório de teste: no Playwright,
+  o título traz `AC-n`; na suíte (JUnit ou TRX), `<id do item> AC-n`. Sem relatório de teste na
+  receita, ou sem teste para o AC, sai ressalva;
 - nenhum achado alto está aberto.
 
 Fora disso, o relatório sai ⚠️ com as ressalvas listadas.

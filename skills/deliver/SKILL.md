@@ -62,7 +62,8 @@ Os dois respondem em JSON. `ok: false` traz `error` e `fix`.
    - Item sem a tag `repo:`: projeto de um repo só; siga no clone atual.
 3. `ado doctor --for deliver`. Se falhar, mostre o item e o `fix`, e pare. Exceção: se o único
    item que falhou é `recipe` e o work item tem a tag `fundacao`, siga, porque a fundação é
-   quem cria a receita.
+   quem cria a receita. `acceptance` com `ok: false` não impede o run, mas diga no kickoff: sem
+   relatório de teste na receita, o relatório de entrega sai ⚠️.
 4. Tipo de trilha, pelo item:
    - Bug com a tag `hotfix` → `hotfix` (o defeito está em produção e não pode esperar);
    - Bug com a tag `develop` → `feature` (o defeito só existe na develop, que só recebe de
@@ -76,10 +77,13 @@ Os dois respondem em JSON. `ok: false` traz `error` e `fix`.
 5. `ado wi deps --id <id>`. Se `blocked` não estiver vazio, diga o que bloqueia e pare. É assim que
    o front espera a API: o PRD do front depende do PRD da API e só começa com ele Integrated.
 6. `ado wi claim --id <id>`. Conflito (código 4) = outra pessoa está com o item: diga e pare.
+   Item em Ready no nome do PO que o criou não é conflito: ele passa para o dev, e
+   `previousAssignee` diz de quem era.
    Item em Executing ou Reviewing com você volta `resumed: true` sem escrever nada: é a retomada
    (sessão nova, ou "trata os comentários da PR").
-7. `ado wi sprint --id <id>`: o item entra na sprint atual do time (sem sprint atual, fica onde
-   está).
+7. `ado wi sprint --id <id>`: o item entra na sprint atual do time. Sem sprint atual, ou com a
+   última já encerrada (`ended`), ele fica onde está: diga isso no kickoff, com a `note`, porque
+   alguém precisa cadastrar a próxima.
 8. `run init --id <id> --kind <trilha> --title "<título>"`. A trilha vem em `state.branch`,
    `state.base` e `state.prs`. Com `resumed: true`, o run já existe: faça o passo 9 mesmo assim e
    continue da fase registrada em `state.phase`.
@@ -134,11 +138,14 @@ A partir daqui, regra 1.
      por AC. Use `BASE_URL` do ambiente. Para cada passo que vira evidência, destaque o elemento
      conferido (um contorno via `locator.evaluate`) e salve o print em
      `path.join(process.env.FACTORY_SHOTS_DIR ?? 'test-results/shots', 'ac<n>-<k>.png')`.
-   - **Sem tela (API, job):** teste de aceite pela API, no framework de testes do projeto. A
-     evidência é o próprio teste.
+   - **Sem tela (API, job):** teste de aceite pela API, no framework de testes do projeto. O
+     título traz o ID do item e o do AC, `<id> AC-n — ...`, porque a suíte guarda os testes de
+     todos os PRDs. No NUnit: `[TestCase(TestName = "1234 AC-1 — cancela o pedido")]`; no xUnit:
+     `[Fact(DisplayName = "1234 AC-1 — cancela o pedido")]`. A evidência é o resultado desse teste no `testReport` da receita.
 2. **Implementação**, task a task, com testes unitários e de integração junto. Commit por task
    (regra 6).
-3. **Testes de aceite rodando:** `run app-start --id <id>`, depois
+3. **Testes de aceite rodando.** Receita sem `e2e` (API, job): `run check --id <id> --gate test`
+   basta. Com `e2e`: `run app-start --id <id>`, depois
    `run check --id <id> --gate e2e`, depois `run app-stop --id <id>`.
    - Com `services` na receita, o `app-start` sobe antes o repo vizinho (a API) numa cópia
      limpa da branch da trilha no origin, e passa a URL dele ao app e aos testes na variável da
@@ -164,11 +171,12 @@ A partir daqui, regra 1.
    - `git fetch origin` e `git merge origin/<base>`.
    - Se der conflito, resolva preservando a intenção das duas mudanças e commite o merge.
 7. **Verificação final**, nesta ordem: `run check` para `build` (se houver na receita) e `test`.
-   Depois `run app-start`, `run check --gate e2e` e `run app-stop`. Tudo precisa passar.
+   Se a receita tem `e2e`, depois `run app-start`, `run check --gate e2e` e `run app-stop`. Tudo
+   precisa passar.
    - Rode com tudo commitado: o relatório só aceita verificação feita no commit atual com a
      árvore limpa. Se commitar algo depois, rode a verificação final de novo.
-   - Nos testes de aceite, o título de cada teste começa com o ID do AC (`AC-1 — ...`), porque o
-     relatório cruza cada AC com o resultado do teste dele.
+   - O relatório cruza cada AC com o resultado do teste dele, pelo título: `AC-1 — ...` no
+     Playwright, `<id> AC-1 — ...` na suíte. AC sem teste encontrado vira ressalva.
 8. **Quebra de compatibilidade** (API pública, contrato, migração destrutiva): anote em `risks`.
    A tag `breaking` entra no item na entrega.
 

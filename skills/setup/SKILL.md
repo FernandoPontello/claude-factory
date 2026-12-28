@@ -215,7 +215,7 @@ Sem `run` em `.factory/project.json`:
        "start": "... usando $PORT ...", "ready": "http://localhost:$PORT/<rota que responde>",
        "baseUrl": "http://localhost:$PORT",
        "e2e": "npx playwright test", "e2eReport": "test-results/results.json",
-       "testReport": "<caminho do JUnit XML, se o framework gerar>",
+       "testReport": "<caminho do relatório da suíte: JUnit XML ou TRX>",
        "services": [{ "repo": "<repo que precisa estar de pé>", "env": "<variável com a URL dele>", "vars": { "<variável do vizinho>": "$APP_URL" } }]
      }
    }
@@ -271,7 +271,10 @@ Se não houver Playwright:
 5. Commit `test(factory): testes de aceite com Playwright #<id>`.
 
 Repo sem tela (API, job): os testes de aceite usam o framework de testes do repo, e `e2e` pode
-ficar de fora da receita.
+ficar de fora da receita. Nesse caso o `testReport` é necessário: é por ele que o relatório de
+entrega confere cada critério de aceite. No .NET, acrescente ao comando `test`
+`--logger "trx;LogFileName=resultado.trx" --results-directory test-results` e grave
+`"testReport": "test-results/resultado.trx"`, com `test-results/` no `.gitignore`.
 
 ## 10. Fechamento (em cada repo)
 
