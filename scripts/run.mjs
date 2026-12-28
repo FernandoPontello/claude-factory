@@ -135,8 +135,30 @@ function loadState(cfg, id) {
 
 // ---------- init / phase / status ----------
 
+const LOCAL_IGNORES = ['.factory/*', '!.factory/project.json'];
+
+/**
+ * Põe os arquivos locais da factory no .git/info/exclude do clone, que vale em todas as branches e
+ * não vai para o git. O .gitignore não basta: bugfix sai da QA e hotfix sai da main, que podem ainda
+ * não ter o bloco da factory, e aí o próprio run deixaria a árvore suja.
+ */
+function ignoreLocalFiles(cfg) {
+  try {
+    const file = resolve(cfg.root, git(['rev-parse', '--git-path', 'info/exclude'], cfg.root));
+    const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const lines = new Set(current.split(/\r?\n/).map((line) => line.trim()));
+    if (LOCAL_IGNORES.every((line) => lines.has(line))) return;
+    mkdirSync(dirname(file), { recursive: true });
+    const gap = current && !current.endsWith('\n') ? '\n' : '';
+    writeFileSync(file, `${current}${gap}# factory: estado local dos runs\n${LOCAL_IGNORES.join('\n')}\n`);
+  } catch {
+    // Sem permissão de escrita no .git: o run segue, e o relatório acusa a árvore suja se for o caso.
+  }
+}
+
 function cmdInit(cfg, args) {
   const id = toId(required(args, 'id'));
+  ignoreLocalFiles(cfg);
   const existing = readState(cfg, id);
   if (existing) return { resumed: true, state: existing };
   const kind = String(required(args, 'kind'));

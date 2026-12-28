@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeRepo } from './helpers.mjs';
@@ -68,6 +69,29 @@ test('init cria o run uma vez e retoma depois', async () => {
   const again = await dispatch(['init', '--id', '50', '--kind', 'bugfix', '--title', 'Outro']);
   assert.equal(again.resumed, true);
   assert.equal(again.state.kind, 'feature');
+});
+
+test('init ignora os arquivos da factory no clone, mesmo em branch sem o .gitignore dela', async () => {
+  const clone = makeRepo({ project: { run: { install: 'x', test: 'x' } } });
+  const g = (...args) => execFileSync('git', args, { cwd: clone.dir, encoding: 'utf8' }).trim();
+  const exclude = join(clone.dir, '.git', 'info', 'exclude');
+  const here = process.cwd();
+  try {
+    mkdirSync(join(clone.dir, '.git', 'info'), { recursive: true });
+    writeFileSync(exclude, 'meu-arquivo.txt');
+    process.chdir(clone.dir);
+    await dispatch(['init', '--id', '7', '--kind', 'bugfix', '--title', 'Erro']);
+    assert.ok(existsSync(join(clone.dir, '.factory', 'runs', '7', 'state.json')));
+    // A receita continua visível para o git; o estado do run, não.
+    assert.equal(g('status', '--porcelain', '-uall'), '?? .factory/project.json');
+    const once = readFileSync(exclude, 'utf8');
+    assert.match(once, /^meu-arquivo\.txt\n/, 'preserva o que já estava lá');
+    await dispatch(['init', '--id', '7', '--kind', 'bugfix', '--title', 'Erro']);
+    assert.equal(readFileSync(exclude, 'utf8'), once, 'rodar de novo não repete as linhas');
+  } finally {
+    process.chdir(here);
+    clone.cleanup();
+  }
 });
 
 test('check registra resultado, contagem do JUnit e para no limite de falhas seguidas', async () => {

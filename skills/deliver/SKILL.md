@@ -85,7 +85,8 @@ Os dois respondem em JSON. `ok: false` traz `error` e `fix`.
    última já encerrada (`ended`), ele fica onde está: diga isso no kickoff, com a `note`, porque
    alguém precisa cadastrar a próxima.
 8. `run init --id <id> --kind <trilha> --title "<título>"`. A trilha vem em `state.branch`,
-   `state.base` e `state.prs`. Com `resumed: true`, o run já existe: faça o passo 9 mesmo assim e
+   `state.base` e `state.prs`. O `init` também faz este clone ignorar `.factory/` (menos a
+   receita) em qualquer branch, pelo `.git/info/exclude`. Com `resumed: true`, o run já existe: faça o passo 9 mesmo assim e
    continue da fase registrada em `state.phase`.
 9. **Branch** (sempre, inclusive na retomada). `git fetch origin`. A árvore precisa estar limpa
    (`git status --porcelain` vazio).
