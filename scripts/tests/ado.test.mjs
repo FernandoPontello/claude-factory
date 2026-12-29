@@ -228,7 +228,7 @@ function repoRoute() {
   return ['GET', /\/_apis\/git\/repositories\/portal$/, () => ({ body: { id: 'repo-1', name: 'portal', defaultBranch: 'refs/heads/main', project: { id: 'proj-1' } } })];
 }
 
-test('pr create da feature acrescenta o estado de merge e liga a transição', async () => {
+test('pr create da feature pede o estado de merge na descrição e na mensagem do merge', async () => {
   const file = join(repo.dir, 'pr.md');
   writeFileSync(file, 'Resumo do relatório');
   mock = mockFetch([
@@ -244,10 +244,10 @@ test('pr create da feature acrescenta o estado de merge e liga a transição', a
   assert.match(create.body.description, /Integrated #12$/);
   assert.deepEqual(create.body.workItemRefs, [{ id: '12' }]);
   const auto = mock.calls.find((c) => c.method === 'PATCH');
-  assert.equal(auto.body.completionOptions.transitionWorkItems, true);
+  assert.equal(auto.body.completionOptions.transitionWorkItems, false, 'ligada, a opção ignora o estado pedido');
   assert.equal(auto.body.completionOptions.mergeStrategy, 'squash');
   assert.equal(auto.body.completionOptions.deleteSourceBranch, true);
-  assert.match(auto.body.completionOptions.mergeCommitMessage, /#12/);
+  assert.match(auto.body.completionOptions.mergeCommitMessage, /\n\nIntegrated #12$/);
   assert.match(readFileSync(join(repo.dir, '.factory', 'runs', '12', 'marks.jsonl'), 'utf8'), /"event":"delivered"/);
 });
 

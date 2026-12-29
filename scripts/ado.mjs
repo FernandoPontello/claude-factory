@@ -788,12 +788,13 @@ async function prCreate(cfg, args) {
       completionOptions: {
         mergeStrategy: strategy,
         deleteSourceBranch: Boolean(args['delete-source']),
-        // Só transiciona quando a descrição traz o estado (`Integrated #id`). Num back-merge,
-        // "completar itens linkados" levaria o item a Closed antes da hora.
-        transitionWorkItems: Boolean(onMerge),
-        // Só a PR principal cita os itens no commit: num back-merge o #id faria o item aparecer
-        // de novo na próxima promoção.
-        mergeCommitMessage: `${title}${onMerge && ids.length ? `\n\n${ids.map((id) => `#${id}`).join(' ')}` : ''}`,
+        // Sempre desligado: "completar itens linkados" ignora o estado pedido e leva o item ao
+        // próximo da lista do Azure (Resolved ou Closed). Quem move é o `Validating #id` abaixo.
+        transitionWorkItems: false,
+        // O estado vai também na mensagem do merge, como na única combinação que funcionou no
+        // board. Só a PR principal cita os itens: num back-merge o #id faria o item aparecer de
+        // novo na próxima promoção.
+        mergeCommitMessage: `${title}${onMerge && ids.length ? `\n\n${ids.map((id) => `${onMerge} #${id}`).join('\n')}` : ''}`,
       },
     });
   }
